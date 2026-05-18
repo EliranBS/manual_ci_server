@@ -38,12 +38,12 @@ This project acts as a small CI controller that receives Git webhook payloads, c
 
 ### 2) Configure repository behavior
 
-Before running, review and adjust hard-coded settings in `app.py` as needed:
+Before running, configure the CI service with environment variables (defaults are in `app.py`):
 
 - `REPOSITORY_URL` (source repository to clone)
-- Branch rules (`weight`, `billing`, `master`)
-- Directory paths (`test/`, `stage/`, `production/`)
-- Test port (`TEST_PORT`)
+- `TESTING_DIR`, `STAGE_DIR`, `PRODUCTION_DIR` (workspace folders)
+- `TEST_PORT` (temporary test environment port)
+- Branch rules are currently `weight`, `billing`, and `master`
 
 ### 3) Install dependencies (if running directly without Docker)
 
@@ -79,6 +79,7 @@ The service will run branch-specific test/deploy logic.
 
 - `GET /health` on CI service for basic health.
 - `GET /containers` on CI service to inspect running containers.
+- `GET /config` on CI service to inspect current runtime configuration and allowed branches.
 - `GET /monitor` on monitoring service for service availability checks.
 
 ## Important notes / caveats
@@ -86,3 +87,10 @@ The service will run branch-specific test/deploy logic.
 - This appears to be an educational/demo manual-CI implementation, not a hardened production system.
 - There are hard-coded values and credentials-related concerns that should be externalized to environment variables/secrets.
 - Some code paths may need cleanup/refactoring and stronger error handling before production use.
+
+## Webhook behavior details
+
+- `POST /payload` now validates webhook payloads and returns:
+  - `400` when `ref` is missing
+  - `202` for branches that are not configured for CI
+  - `200` after completing configured branch flow
