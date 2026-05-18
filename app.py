@@ -9,11 +9,12 @@ import requests
 app = Flask(__name__)
 
 WORKDIR = '/ci-server'
-REPOSITORY_URL = 'https://github.com/Manual-Devops/Manual_Application.git'
-TESTING_DIR = 'test/'
-STAGE_DIR = 'stage/'
-PRODUCTION_DIR = 'production/'
-TEST_PORT = "8087"
+REPOSITORY_URL = os.getenv('REPOSITORY_URL', 'https://github.com/Manual-Devops/Manual_Application.git')
+TESTING_DIR = os.getenv('TESTING_DIR', 'test/')
+STAGE_DIR = os.getenv('STAGE_DIR', 'stage/')
+PRODUCTION_DIR = os.getenv('PRODUCTION_DIR', 'production/')
+TEST_PORT = os.getenv('TEST_PORT', '8087')
+ALLOWED_BRANCHES = {'weight', 'billing', 'master'}
 
 
 def find(name, path):
@@ -87,10 +88,29 @@ def health():
     return Response(status=200)
 
 
+@app.route('/config', methods=['GET'])
+def config():
+    return {
+        'repository_url': REPOSITORY_URL,
+        'testing_dir': TESTING_DIR,
+        'stage_dir': STAGE_DIR,
+        'production_dir': PRODUCTION_DIR,
+        'test_port': TEST_PORT,
+        'allowed_branches': sorted(ALLOWED_BRANCHES)
+    }
+
+
 @app.route('/payload', methods=['POST'])
 def git_webhook():
-    data = request.get_json()
-    branch = data['ref'].split('/')[-1]
+    data = request.get_json(silent=True) or {}
+    ref = data.get('ref')
+    if not ref:
+        return Response('Missing ref in payload', status=400)
+
+    branch = ref.split('/')[-1]
+    if branch not in ALLOWED_BRANCHES:
+        return Response('Branch not configured for CI: {}'.format(branch), status=202)
+
     main_folder = os.getcwd()
 
     data['tests'] = {}
@@ -100,9 +120,13 @@ def git_webhook():
 
     if branch == 'weight' or branch == 'billing':
         docker_file = find('Dockerfile', '{}{}'.format(TESTING_DIR, branch))
+        if docker_file is None:
+            return Response('Dockerfile not found for branch {}'.format(branch), status=500)
         docker_path = '/'.join(docker_file.split('/')[:-1])
 
         compose_file = find('docker-compose.yml', '{}{}'.format(TESTING_DIR, branch))
+        if compose_file is None:
+            return Response('docker-compose.yml not found for branch {}'.format(branch), status=500)
         compose_path = '/'.join(compose_file.split('/')[:-1])
 
         load_dotenv('{}/.env'.format(compose_path), override=True)

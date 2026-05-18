@@ -38,6 +38,7 @@ def log():
     message = "hey {} your test result is...".format(pusher_name)
 
     send_email(message, email_dest)
+    return '', 204
 
 
 if __name__ == '__main__':
