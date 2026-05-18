@@ -26,7 +26,7 @@ def monitor():
 
     def check_health(services, service, path):
         global html_check_status
-        url = 'http://34.247.207.153/:'+services[service]+path
+        url = 'http://34.247.207.153:'+services[service]+path
         to_html = '<a href='+url+'>'+service+path+'</a>'
         try:
             # get response
