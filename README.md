@@ -35,9 +35,10 @@ Run from the repository root with Python 3.10+ and its standard library.
 python3 -I -B -S -m unittest discover -s tests -p 'test_promotion.py' -bv
 ```
 
-The tests call `git_webhook()` directly with simulated requests, checkout files,
-commands, environment settings and notifications. They verify that ignored or
-malformed events stop before any checkout or command, and that a passing
+[The tests](tests/test_promotion.py) call `git_webhook()` with simulated
+requests and a fake checkout. They inspect the test runner calls, Compose
+commands, file copies and notifications that the controller would issue.
+Ignored or malformed events stop before checkout. A passing
 test result selects staging for `weight` and `billing`, or production per
 service on `master`. A failed test, empty output or runner exception must
 prevent that service's promotion. No Docker daemon or network is needed.
@@ -92,7 +93,12 @@ Trigger CI by sending a JSON payload to the CI server `POST /payload` endpoint w
 - `refs/heads/billing`
 - `refs/heads/master`
 
-The service will run branch-specific test/deploy logic.
+The full ref determines whether CI starts. For example, compare these pushes.
+
+| JSON payload | Controller decision |
+| --- | --- |
+| `{"ref":"refs/heads/master","deleted":false}` | Start the master pipeline. Each service must pass its tests before promotion. |
+| `{"ref":"refs/tags/master","deleted":false}` | Return HTTP 202 before checkout. A tag named `master` is still a tag. |
 
 ### 6) Check status
 
