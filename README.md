@@ -27,6 +27,23 @@ This project acts as a small CI controller that receives Git webhook payloads, c
 6. Test output is posted to the mail/log service (`/log`).
 7. On success, the stack is promoted to stage or production, depending on branch logic.
 
+## Check promotion decisions offline
+
+Run from the repository root with Python 3.10+ and its standard library.
+
+```bash
+python3 -I -B -S -m unittest discover -s tests -p 'test_promotion.py' -bv
+```
+
+The tests call `git_webhook()` directly with simulated requests, checkout files,
+commands, environment settings and notifications. They verify that a passing
+test result selects staging for `weight` and `billing`, or production per
+service on `master`. A failed test, empty output or runner exception must
+prevent that service's promotion. No Docker daemon or network is needed.
+
+These tests cover the controller's decisions only. They do not validate HTTP
+routing, command exit codes from clone/build/Compose, or actual deployments.
+
 ## Guide: how to use this repository
 
 ### 1) Prerequisites
