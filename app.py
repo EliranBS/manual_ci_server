@@ -15,6 +15,7 @@ STAGE_DIR = os.getenv('STAGE_DIR', 'stage/')
 PRODUCTION_DIR = os.getenv('PRODUCTION_DIR', 'production/')
 TEST_PORT = os.getenv('TEST_PORT', '8087')
 ALLOWED_BRANCHES = {'weight', 'billing', 'master'}
+BRANCH_BY_REF = {'refs/heads/' + branch: branch for branch in ALLOWED_BRANCHES}
 
 
 def find(name, path):
@@ -102,14 +103,20 @@ def config():
 
 @app.route('/payload', methods=['POST'])
 def git_webhook():
-    data = request.get_json(silent=True) or {}
-    ref = data.get('ref')
-    if not ref:
-        return Response('Missing ref in payload', status=400)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return Response('Expected a JSON object', status=400)
 
-    branch = ref.split('/')[-1]
-    if branch not in ALLOWED_BRANCHES:
-        return Response('Branch not configured for CI: {}'.format(branch), status=202)
+    ref = data.get('ref')
+    deleted = data.get('deleted', False)
+    if not isinstance(ref, str) or not ref.strip():
+        return Response('Expected a non-empty ref string', status=400)
+    if not isinstance(deleted, bool):
+        return Response('Expected a boolean deleted flag', status=400)
+
+    branch = BRANCH_BY_REF.get(ref)
+    if deleted or branch is None:
+        return Response('Push ignored by CI', status=202)
 
     main_folder = os.getcwd()
 

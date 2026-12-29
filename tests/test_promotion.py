@@ -41,6 +41,7 @@ def load_controller(branch, services, results):
     # Preserve decorated functions. No Flask server, request context or socket.
     flask = Mock()
     flask.Flask.return_value.route.side_effect = lambda *a, **kw: lambda func: func
+    flask.Response.side_effect = lambda body="", status=200: SimpleNamespace(status_code=status)
     flask.request.get_json.return_value = {"ref": f"refs/heads/{branch}"}
     modules = {
         "flask": flask,
@@ -58,11 +59,51 @@ def load_controller(branch, services, results):
     return controller
 
 
+class RoutingTests(unittest.TestCase):
+    def assert_no_build(self, payload, expected_status):
+        ci = load_controller("master", ["billing"], [b"0\n"])
+        ci.request.get_json.return_value = payload
+        response = ci.git_webhook()
+        ci.os.system.assert_not_called()
+        ci.os.chdir.assert_not_called()
+        ci.subprocess.check_output.assert_not_called()
+        ci.requests.post.assert_not_called()
+        ci.mailing.assert_not_called()
+        self.assertEqual(response.status_code, expected_status)
+
+    def test_ignored_refs_do_not_start_a_build(self):
+        for ref in (
+            "refs/tags/master", "refs/tags/weight", "refs/tags/billing",
+            "refs/heads/feature/master", "refs/heads/team/weight",
+            "refs/heads/team/billing", "master", "refs/heads/other",
+        ):
+            with self.subTest(ref=ref):
+                self.assert_no_build({"ref": ref}, 202)
+
+    def test_deleted_branches_do_not_start_a_build(self):
+        for branch in ("master", "weight", "billing"):
+            with self.subTest(branch=branch):
+                self.assert_no_build({"ref": f"refs/heads/{branch}", "deleted": True}, 202)
+
+    def test_malformed_payload_is_rejected_before_checkout(self):
+        for payload in (
+            None, ["master"], "master", 1, {}, {"ref": ""}, {"ref": "   "}, {"ref": None},
+            {"ref": True}, {"ref": 42}, {"ref": ["master"]}, {"ref": {"name": "master"}},
+            {"ref": "refs/heads/master", "deleted": "false"},
+            {"ref": "refs/heads/weight", "deleted": 0},
+            {"ref": "refs/heads/billing", "deleted": None},
+        ):
+            with self.subTest(payload=payload):
+                self.assert_no_build(payload, 400)
+
+
 class PromotionTests(unittest.TestCase):
     def exercise(self, branch, services, results, promoted):
         """Check deployment side effects as well as execution of the test runner."""
         ci = load_controller(branch, services, results)
-        ci.git_webhook()
+        if branch == "master":
+            ci.request.get_json.return_value["deleted"] = False
+        self.assertEqual(ci.git_webhook().status_code, 200)
 
         # Prove each test actually ran. An early return must not pass by accident.
         self.assertEqual(

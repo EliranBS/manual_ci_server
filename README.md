@@ -19,7 +19,7 @@ This project acts as a small CI controller that receives Git webhook payloads, c
 
 ## How it works (high-level flow)
 
-1. A webhook calls `POST /payload` on the CI service.
+1. A GitHub push webhook calls `POST /payload` on the CI service.
 2. The service parses the pushed branch from the webhook JSON.
 3. It clones the configured external repository branch into a local testing directory.
 4. It discovers Dockerfile/compose files, builds the app image, and starts a test stack.
@@ -36,7 +36,8 @@ python3 -I -B -S -m unittest discover -s tests -p 'test_promotion.py' -bv
 ```
 
 The tests call `git_webhook()` directly with simulated requests, checkout files,
-commands, environment settings and notifications. They verify that a passing
+commands, environment settings and notifications. They verify that ignored or
+malformed events stop before any checkout or command, and that a passing
 test result selects staging for `weight` and `billing`, or production per
 service on `master`. A failed test, empty output or runner exception must
 prevent that service's promotion. No Docker daemon or network is needed.
@@ -107,7 +108,14 @@ The service will run branch-specific test/deploy logic.
 
 ## Webhook behavior details
 
-- `POST /payload` now validates webhook payloads and returns:
-  - `400` when `ref` is missing
-  - `202` for branches that are not configured for CI
-  - `200` after completing configured branch flow
+Send a JSON object with a full Git branch ref. For example, a push to the
+billing branch has `{"ref": "refs/heads/billing", "deleted": false}`.
+
+| HTTP status | When the controller returns it |
+| --- | --- |
+| 400 | The payload is not a JSON object, `ref` is missing, blank or not a string, or an explicit `deleted` value is not a boolean. |
+| 202 | The push deletes a ref, or the ref is outside the exact allowlist. The controller skips checkout and all build steps. |
+| 200 | The controller finishes processing a push to `refs/heads/weight`, `refs/heads/billing` or `refs/heads/master`. This status alone does not indicate that tests passed or promotion succeeded. |
+
+Omitting `deleted` is equivalent to `false`. A tag or a nested branch with
+the same final name as an allowed branch does not select that branch.
