@@ -37,6 +37,30 @@ def kill_compose(environment, app_name):
     os.system('docker-compose -p {}-{} rm -f'.format(environment, app_name))
 
 
+def start_test_stack(app_name, compose_path):
+    """Leave the caller in the test directory only after a successful start."""
+    project = 'test-{}'.format(app_name)
+    previous_dir = os.getcwd()
+    previous_port = os.environ.get('PORT')
+    os.chdir(compose_path)
+    started = False
+    try:
+        os.environ['PORT'] = TEST_PORT
+        os.system('docker-compose -p {0} down -v && docker-compose -p {0} rm -fv'.format(project))
+        started = os.system('docker-compose -p {} up -d'.format(project)) == 0
+        if not started:
+            # Compose may have created some containers before it failed.
+            kill_compose('test', app_name)
+        return started
+    finally:
+        if not started:
+            os.chdir(previous_dir)
+            if previous_port is None:
+                os.environ.pop('PORT', None)
+            else:
+                os.environ['PORT'] = previous_port
+
+
 @app.route('/', methods=['GET'])
 def index():
     return send_from_directory('', 'index.html')
@@ -123,7 +147,9 @@ def git_webhook():
     data['tests'] = {}
 
     os.system('rm -rf {}{}'.format(TESTING_DIR, branch))
-    os.system('git clone {} --single-branch -b {} {}{}'.format(REPOSITORY_URL, branch, TESTING_DIR, branch))
+    checkout = 'git clone {} --single-branch -b {} {}{}'.format(REPOSITORY_URL, branch, TESTING_DIR, branch)
+    if os.system(checkout) != 0:
+        return Response('Checkout failed', status=500)
 
     if branch == 'weight' or branch == 'billing':
         docker_file = find('Dockerfile', '{}{}'.format(TESTING_DIR, branch))
@@ -139,13 +165,11 @@ def git_webhook():
         load_dotenv('{}/.env'.format(compose_path), override=True)
         stage_port = os.environ['PORT']
 
-        os.system('docker build -t {} ./{}'.format(branch, docker_path))
-
-        os.chdir(compose_path)
+        if os.system('docker build -t {} ./{}'.format(branch, docker_path)) != 0:
+            return Response('Image build failed', status=500)
+        if not start_test_stack(branch, compose_path):
+            return Response('Test stack startup failed', status=500)
         environment = 'test'
-        os.environ['PORT'] = TEST_PORT
-        os.system('docker-compose -p {}-{} down -v && docker-compose -p {}-{} rm -fv'.format(environment, branch, environment, branch))
-        os.system('docker-compose -p {}-{} up -d'.format(environment, branch))
 
         print('Testing time!', file=sys.stderr)
         os.environ['TEST_URL'] = 'http://localhost'
@@ -189,12 +213,11 @@ def git_webhook():
             app_name = os.environ['IMAGE_NAME']
             prod_port = os.environ['PROD_PORT']
 
-            os.system('docker build -t {} ./{}'.format(app_name, '/'.join(find('Dockerfile', path).split('/')[:-1])))
-
-            os.chdir(path)
-            os.environ['PORT'] = TEST_PORT
-            os.system('docker-compose -p {}-{} down -v && docker-compose -p {}-{} rm -fv'.format(environment, app_name, environment, app_name))
-            os.system('docker-compose -p {}-{} up -d'.format(environment, app_name))
+            docker_path = '/'.join(find('Dockerfile', path).split('/')[:-1])
+            if os.system('docker build -t {} ./{}'.format(app_name, docker_path)) != 0:
+                return Response('Image build failed', status=500)
+            if not start_test_stack(app_name, path):
+                return Response('Test stack startup failed', status=500)
 
             print('Running tests...', file=sys.stderr)
             os.environ['TEST_URL'] = 'http://localhost'
