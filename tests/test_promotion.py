@@ -154,3 +154,95 @@ class PromotionTests(unittest.TestCase):
     def test_master_does_not_reuse_an_earlier_success_after_runner_error(self):
         failure = subprocess.CalledProcessError(1, ["python3", "test/tests.py"])
         self.exercise("master", ["weight", "billing"], [b"0\n", failure], promoted=["weight"])
+
+
+class SetupFailureTests(unittest.TestCase):
+    def assert_setup_failure(self, branch, failure, expected_cleanup=None):
+        services = ["billing", "weight"] if branch == "master" else [branch]
+        # A stale checkout, image or service would otherwise appear to pass.
+        ci = load_controller(branch, services, [b"0\n"] * len(services))
+        ci.os.system.side_effect = lambda cmd: 256 if cmd.startswith(failure) else 0
+
+        response = ci.git_webhook()
+        commands = [invocation.args[0] for invocation in ci.os.system.call_args_list]
+        failed = [i for i, command in enumerate(commands) if command.startswith(failure)]
+        self.assertEqual(len(failed), 1)
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(commands[failed[0] + 1:], expected_cleanup or [])
+        ci.sleep.assert_not_called()
+        ci.subprocess.check_output.assert_not_called()
+        ci.requests.post.assert_not_called()
+        ci.mailing.assert_not_called()
+        if expected_cleanup is not None:
+            self.assertEqual(ci.os.chdir.call_args_list, [
+                call(f"test/{branch}/{services[0]}"), call("/workspace"),
+            ])
+            self.assertEqual(ci.os.environ["PORT"], "8001")
+        else:
+            ci.os.chdir.assert_not_called()
+
+    def test_checkout_failure_stops_before_build(self):
+        for branch in ("billing", "weight", "master"):
+            with self.subTest(branch=branch):
+                self.assert_setup_failure(branch, "git clone ")
+
+    def test_build_failure_stops_before_starting_test_stack(self):
+        for branch in ("billing", "weight", "master"):
+            with self.subTest(branch=branch):
+                self.assert_setup_failure(branch, "docker build ")
+
+    def test_failed_reset_restores_directory_without_starting_a_stack(self):
+        for branch in ("billing", "weight", "master"):
+            with self.subTest(branch=branch):
+                service = "billing" if branch == "master" else branch
+                self.assert_setup_failure(
+                    branch, f"docker-compose -p test-{service} down -v", expected_cleanup=[]
+                )
+
+    def test_startup_failure_cleans_only_test_project_and_restores_directory(self):
+        for branch in ("billing", "weight", "master"):
+            with self.subTest(branch=branch):
+                service = "billing" if branch == "master" else branch
+                compose = f"docker-compose -p test-{service}"
+                self.assert_setup_failure(
+                    branch, f"{compose} up -d", [f"{compose} kill", f"{compose} rm -f"]
+                )
+
+    def test_master_stops_at_failed_setup_after_one_success(self):
+        ci = load_controller("master", ["weight", "billing", "other"], [b"0\n"] * 3)
+        failed = "docker-compose -p test-billing up -d"
+        ci.os.system.side_effect = lambda cmd: 1 if cmd == failed else 0
+
+        self.assertEqual(ci.git_webhook().status_code, 500)
+        ci.subprocess.check_output.assert_called_once_with(["python3", "test/tests.py"])
+        ci.requests.post.assert_called_once()
+        ci.mailing.assert_called_once()
+        self.assertEqual(ci.os.chdir.call_args, call("/workspace"))
+        commands = [invocation.args[0] for invocation in ci.os.system.call_args_list]
+        self.assertIn("docker-compose -p prod-weight up -d", commands)
+        self.assertEqual(commands[commands.index(failed) + 1:], [
+            "docker-compose -p test-billing kill", "docker-compose -p test-billing rm -f",
+        ])
+
+
+class DeploymentFailureTests(unittest.TestCase):
+    def test_failed_deployment_stops_before_copy_without_rolling_back(self):
+        for branch in ("billing", "weight", "master"):
+            with self.subTest(branch=branch):
+                services = ["weight", "billing", "other"] if branch == "master" else [branch]
+                ci = load_controller(branch, services, [b"0\n"] * len(services))
+                target = "prod-billing" if branch == "master" else f"stage-{branch}"
+                failed = f"docker-compose -p {target} up -d"
+                ci.os.system.side_effect = lambda cmd: 256 if cmd == failed else 0
+
+                self.assertEqual(ci.git_webhook().status_code, 500)
+                commands = [item.args[0] for item in ci.os.system.call_args_list]
+                self.assertEqual(commands[-1], failed)
+                self.assertEqual(ci.os.chdir.call_args, call("/workspace"))
+                self.assertEqual(ci.subprocess.check_output.call_count, 2 if branch == "master" else 1)
+                self.assertEqual(ci.requests.post.call_count, ci.subprocess.check_output.call_count)
+                self.assertEqual(ci.mailing.call_count, 1 if branch == "master" else 0)
+                copies = [cmd for cmd in commands if " cp " in cmd]
+                self.assertEqual(copies, [
+                    "rm -rf production/weight && cp -R test/master/weight/ production/weight"
+                ] if branch == "master" else [])

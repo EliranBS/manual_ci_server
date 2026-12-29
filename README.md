@@ -35,15 +35,19 @@ Run from the repository root with Python 3.10+ and its standard library.
 python3 -I -B -S -m unittest discover -s tests -p 'test_promotion.py' -bv
 ```
 
-The tests call `git_webhook()` directly with simulated requests, checkout files,
-commands, environment settings and notifications. They verify that ignored or
-malformed events stop before any checkout or command, and that a passing
+[The tests](tests/test_promotion.py) call `git_webhook()` with simulated
+requests and a fake checkout. They inspect the test runner calls, Compose
+commands, file copies and notifications that the controller would issue.
+Ignored or malformed events stop before checkout. A passing
 test result selects staging for `weight` and `billing`, or production per
 service on `master`. A failed test, empty output or runner exception must
 prevent that service's promotion. No Docker daemon or network is needed.
 
-These tests cover the controller's decisions only. They do not validate HTTP
-routing, command exit codes from clone/build/Compose, or actual deployments.
+The 14 tests include failures in checkout, image build, test stack reset and
+startup, and deployment startup. A setup failure stops the test runner and
+promotion. A failed staging or production startup stops the file copy. A
+successful Compose exit does not establish application readiness. HTTP
+routing, real commands and deployments remain untested.
 
 ## Guide: how to use this repository
 
@@ -91,7 +95,12 @@ Trigger CI by sending a JSON payload to the CI server `POST /payload` endpoint w
 - `refs/heads/billing`
 - `refs/heads/master`
 
-The service will run branch-specific test/deploy logic.
+The full ref determines whether CI starts. For example, compare these pushes.
+
+| JSON payload | Controller decision |
+| --- | --- |
+| `{"ref":"refs/heads/master","deleted":false}` | Start the master pipeline. Each service must pass its tests before promotion. |
+| `{"ref":"refs/tags/master","deleted":false}` | Return HTTP 202 before checkout. A tag named `master` is still a tag. |
 
 ### 6) Check status
 
@@ -115,6 +124,7 @@ billing branch has `{"ref": "refs/heads/billing", "deleted": false}`.
 | --- | --- |
 | 400 | The payload is not a JSON object, `ref` is missing, blank or not a string, or an explicit `deleted` value is not a boolean. |
 | 202 | The push deletes a ref, or the ref is outside the exact allowlist. The controller skips checkout and all build steps. |
+| 500 | Checkout, image build, test stack reset, test stack startup or staging/production startup failed. The controller stops processing the push. Services already promoted on `master` are not rolled back. |
 | 200 | The controller finishes processing a push to `refs/heads/weight`, `refs/heads/billing` or `refs/heads/master`. This status alone does not indicate that tests passed or promotion succeeded. |
 
 Omitting `deleted` is equivalent to `false`. A tag or a nested branch with
