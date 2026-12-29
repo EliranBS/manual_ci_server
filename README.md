@@ -43,9 +43,11 @@ test result selects staging for `weight` and `billing`, or production per
 service on `master`. A failed test, empty output or runner exception must
 prevent that service's promotion. No Docker daemon or network is needed.
 
-The tests simulate nonzero exit statuses from checkout, image build and test
-stack startup. They check that a setup failure stops the test runner and
-promotion. HTTP routing, real commands and deployments remain untested.
+The 14 tests include failures in checkout, image build, test stack reset and
+startup, and deployment startup. A setup failure stops the test runner and
+promotion. A failed staging or production startup stops the file copy. A
+successful Compose exit does not establish application readiness. HTTP
+routing, real commands and deployments remain untested.
 
 ## Guide: how to use this repository
 
@@ -122,7 +124,7 @@ billing branch has `{"ref": "refs/heads/billing", "deleted": false}`.
 | --- | --- |
 | 400 | The payload is not a JSON object, `ref` is missing, blank or not a string, or an explicit `deleted` value is not a boolean. |
 | 202 | The push deletes a ref, or the ref is outside the exact allowlist. The controller skips checkout and all build steps. |
-| 500 | Checkout, image build or test stack startup failed. The controller stops processing the push. Services already promoted on `master` are not rolled back. |
+| 500 | Checkout, image build, test stack reset, test stack startup or staging/production startup failed. The controller stops processing the push. Services already promoted on `master` are not rolled back. |
 | 200 | The controller finishes processing a push to `refs/heads/weight`, `refs/heads/billing` or `refs/heads/master`. This status alone does not indicate that tests passed or promotion succeeded. |
 
 Omitting `deleted` is equivalent to `false`. A tag or a nested branch with

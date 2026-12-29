@@ -46,7 +46,9 @@ def start_test_stack(app_name, compose_path):
     started = False
     try:
         os.environ['PORT'] = TEST_PORT
-        os.system('docker-compose -p {0} down -v && docker-compose -p {0} rm -fv'.format(project))
+        reset = 'docker-compose -p {0} down -v && docker-compose -p {0} rm -fv'.format(project)
+        if os.system(reset) != 0:
+            return False
         started = os.system('docker-compose -p {} up -d'.format(project)) == 0
         if not started:
             # Compose may have created some containers before it failed.
@@ -74,6 +76,19 @@ def log():
 
 def mailing():
     os.system('x=$(find . -name mailing.py | head -n 1) && python3 "$x"')
+
+
+def start_deployment(environment, app_name, port, main_folder):
+    """Start a promotion target without tearing down an existing deployment."""
+    try:
+        os.environ['PORT'] = port
+        if os.system('docker-compose -p {}-{} up -d'.format(environment, app_name)) != 0:
+            return False
+        if environment == 'prod':
+            mailing()
+        return True
+    finally:
+        os.chdir(main_folder)
 
 
 def configure_git():
@@ -188,12 +203,9 @@ def git_webhook():
         requests.post('http://localhost:8084/log', json=data)
 
         if test_output.strip('\n') == '0':
-            print('Tests have succedded! Uploading to staging', file=sys.stderr)
-            environment = 'stage'
-            os.environ['PORT'] = stage_port
-            os.system('docker-compose -p {}-{} up -d'.format(environment, branch))
-
-            os.chdir(main_folder)
+            print('Tests passed. Deploying to staging.', file=sys.stderr)
+            if not start_deployment('stage', branch, stage_port, main_folder):
+                return Response('Staging deployment failed', status=500)
             os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(STAGE_DIR, branch, compose_path, STAGE_DIR, branch))
         else:
             print("Tests have failed. Once the tests will succeed, it'll upload to staging env", file=sys.stderr)
@@ -236,13 +248,9 @@ def git_webhook():
             requests.post('http://localhost:8084/log', json=data)
 
             if test_output.strip('\n') == '0':
-                print('Test succedded, going to staging.', file=sys.stderr)
-                mailing()
-                environment = 'prod'
-                os.environ['PORT'] = prod_port
-                os.system('docker-compose -p {}-{} up -d'.format(environment, app_name))
-
-                os.chdir(main_folder)
+                print('Tests passed. Deploying to production.', file=sys.stderr)
+                if not start_deployment('prod', app_name, prod_port, main_folder):
+                    return Response('Production deployment failed', status=500)
                 os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(PRODUCTION_DIR, app_name, path, PRODUCTION_DIR, app_name))
             else:
                 print('Tests failed!\nThis build is not going to production.', file=sys.stderr)
