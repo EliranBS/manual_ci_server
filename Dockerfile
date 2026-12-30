@@ -5,6 +5,5 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 RUN mkdir /test
 COPY app.py .
-COPY /home/ubuntu/.ssh/id_rsa.pub .
 
 ENTRYPOINT ["python3", "app.py"]
