@@ -246,3 +246,34 @@ class DeploymentFailureTests(unittest.TestCase):
                 self.assertEqual(copies, [
                     "rm -rf production/weight && cp -R test/master/weight/ production/weight"
                 ] if branch == "master" else [])
+
+
+class CopyFailureTests(unittest.TestCase):
+    def test_copy_failure_after_startup_stops_the_push(self):
+        cases = [
+            ("billing", ["billing"], 0),
+            ("weight", ["weight"], 0),
+            ("master", ["weight", "billing"], 0),
+            ("master", ["weight", "billing", "other"], 1),
+        ]
+        for branch, services, index in cases:
+            with self.subTest(branch=branch, index=index):
+                ci = load_controller(branch, services, [b"0\n"] * len(services))
+                service = services[index]
+                production = branch == "master"
+                target = "prod" if production else "stage"
+                folder = "production" if production else "stage"
+                dest = f"{folder}/{service}"
+                failed = f"rm -rf {dest} && cp -R test/{branch}/{service}/ {dest}"
+                ci.os.system.side_effect = lambda cmd: 256 if cmd == failed else 0
+
+                response = ci.git_webhook()
+
+                commands = [item.args[0] for item in ci.os.system.call_args_list]
+                self.assertIn(f"docker-compose -p {target}-{service} up -d", commands)
+                self.assertEqual(commands.count(failed), 1)
+                self.assertEqual(response.status_code, 500)
+                self.assertEqual(commands[-1], failed)
+                self.assertEqual(ci.subprocess.check_output.call_count, index + 1)
+                self.assertEqual(ci.requests.post.call_count, index + 1)
+                self.assertEqual(ci.mailing.call_count, index + 1 if production else 0)
