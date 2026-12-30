@@ -206,7 +206,8 @@ def git_webhook():
             print('Tests passed. Deploying to staging.', file=sys.stderr)
             if not start_deployment('stage', branch, stage_port, main_folder):
                 return Response('Staging deployment failed', status=500)
-            os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(STAGE_DIR, branch, compose_path, STAGE_DIR, branch))
+            if os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(STAGE_DIR, branch, compose_path, STAGE_DIR, branch)) != 0:
+                return Response('Staging deployment copy step failed', status=500)
         else:
             print("Tests have failed. Once the tests will succeed, it'll upload to staging env", file=sys.stderr)
             print(test_output, file=sys.stderr)
@@ -251,7 +252,8 @@ def git_webhook():
                 print('Tests passed. Deploying to production.', file=sys.stderr)
                 if not start_deployment('prod', app_name, prod_port, main_folder):
                     return Response('Production deployment failed', status=500)
-                os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(PRODUCTION_DIR, app_name, path, PRODUCTION_DIR, app_name))
+                if os.system('rm -rf {}{} && cp -R {}/ {}{}'.format(PRODUCTION_DIR, app_name, path, PRODUCTION_DIR, app_name)) != 0:
+                    return Response('Production deployment copy step failed', status=500)
             else:
                 print('Tests failed!\nThis build is not going to production.', file=sys.stderr)
                 print(test_output, file=sys.stderr)
