@@ -60,7 +60,8 @@ routing, real commands and deployments remain untested.
 
 ### 2) Configure repository behavior
 
-Before running, configure the CI service with environment variables (defaults are in `app.py`):
+When you run `app.py` directly, set these variables in the process environment.
+The defaults are in `app.py`.
 
 - `REPOSITORY_URL` (source repository to clone)
 - `TESTING_DIR`, `STAGE_DIR`, `PRODUCTION_DIR` (workspace folders)
@@ -75,13 +76,26 @@ pip install -r monitoring/requirements.txt
 pip install -r mail_notifications/requirements.txt
 ```
 
-### 4) Run the stack with Docker Compose
+### 4) Check the Compose setup before starting the stack
+
+Check the root Dockerfile before building. If it still copies a
+machine-specific SSH public key, the build will fail on a clean checkout.
+Keep private keys out of the build context. The default repository URL
+uses HTTPS. Private repositories may need separate runtime authentication.
+
+The `ci` service in `docker-compose.yml` has no `environment` or `env_file`
+entry. Exporting the variables in step 2 on the host alone will not pass
+them to the container. Check the resolved service configuration before use.
+
+Also check where production copies go. With the default working directory
+and settings, `production/` resolves to `/ci/production/`. The Compose bind
+mount targets `/ci/prod`, a different path.
 
 ```bash
 docker-compose up --build
 ```
 
-This starts:
+Once the build and startup succeed, the stack includes the following services.
 
 - CI service (webhook endpoint)
 - Monitoring service
